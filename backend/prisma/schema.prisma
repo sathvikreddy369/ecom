@@ -1,0 +1,186 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// --- ENUMS ---
+enum Role {
+  USER
+  ADMIN
+  VENDOR
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PACKED
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+// --- MODELS ---
+
+model User {
+  id            String    @id @default(uuid())
+  mobile        String    @unique // Primary login
+  name          String?
+  email         String?   @unique
+  role          Role      @default(USER)
+  
+  // Relations
+  vendorProfile VendorProfile?
+  addresses     Address[]
+  orders        Order[]        @relation("UserOrders")
+  reviews       Review[]
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+model VendorProfile {
+  id            String    @id @default(uuid())
+  user          User      @relation(fields: [userId], references: [id])
+  userId        String    @unique
+  
+  isApproved    Boolean   @default(false) // Admin approval gate
+  storeName     String
+  
+  // Vendor Location & Details
+  pickupAddress Address   @relation(fields: [addressId], references: [id])
+  addressId     String    @unique
+  
+  // Metrics (Can be calculated, but good to cache for dashboard speed)
+  totalSales    Float     @default(0.0)
+  totalOrders   Int       @default(0)
+  rating        Float     @default(0.0)
+  
+  products      Product[]
+  subOrders     SubOrder[]
+}
+
+model Address {
+  id          String   @id @default(uuid())
+  
+  // An address can belong to a User OR be a Vendor's Pickup point
+  user        User?    @relation(fields: [userId], references: [id])
+  userId      String?
+  
+  vendor      VendorProfile?
+  
+  tag         String?  // e.g., "Home", "Office"
+  street      String
+  city        String
+  pincode     String
+  
+  // Geolocation for "Near Me" features
+  latitude    Float
+  longitude   Float
+  
+  // Used for delivery destination
+  subOrders   SubOrder[] 
+}
+
+model Product {
+  id          String   @id @default(uuid())
+  vendor      VendorProfile @relation(fields: [vendorId], references: [id])
+  vendorId    String
+  
+  // JSON for flexibility: {"en": "Tomato", "te": "Tamota"}
+  name        Json     
+  description String
+  category    String   // e.g., "Vegetables", "Fruits"
+  constituents String? // e.g., "Vitamin C, Iron"
+  images      String[] // Array of Cloudinary URLs
+  
+  averageRating Float @default(0.0)
+  
+  variants    ProductVariant[]
+  reviews     Review[]
+  
+  isDeleted   Boolean @default(false)
+  createdAt   DateTime @default(now())
+}
+
+model ProductVariant {
+  id          String   @id @default(uuid())
+  product     Product  @relation(fields: [productId], references: [id])
+  productId   String
+  
+  unit        String   // e.g., "500g", "1kg", "1 Dozen"
+  price       Float    // Selling Price
+  mrp         Float    // Original Price (to show discount)
+  stock       Int      // Inventory Management
+  
+  orderItems  OrderItem[]
+}
+
+// --- ORDER SYSTEM ---
+
+// The "Parent" Order (What the Customer sees/pays)
+model Order {
+  id              String   @id @default(uuid())
+  user            User     @relation("UserOrders", fields: [userId], references: [id])
+  userId          String
+  
+  totalAmount     Float    // Grand total
+  deliveryFee     Float
+  
+  // Payment
+  razorpayOrderId String?
+  paymentId       String?
+  paymentStatus   String   @default("PENDING") // PENDING, PAID, FAILED
+  
+  subOrders       SubOrder[] // Splits into multiple vendor orders
+  
+  createdAt       DateTime @default(now())
+}
+
+// The "Child" Order (What the Vendor sees)
+model SubOrder {
+  id              String      @id @default(uuid())
+  parentOrder     Order       @relation(fields: [orderId], references: [id])
+  orderId         String
+  
+  vendor          VendorProfile @relation(fields: [vendorId], references: [id])
+  vendorId        String
+  
+  items           OrderItem[]
+  status          OrderStatus @default(CONFIRMED)
+  
+  // Tracking Updates
+  packedAt        DateTime?
+  shippedAt       DateTime?
+  deliveredAt     DateTime?
+  
+  deliveryAddress Address     @relation(fields: [addressId], references: [id])
+  addressId       String
+}
+
+model OrderItem {
+  id          String         @id @default(uuid())
+  subOrder    SubOrder       @relation(fields: [subOrderId], references: [id])
+  subOrderId  String
+  
+  variant     ProductVariant @relation(fields: [variantId], references: [id])
+  variantId   String
+  
+  quantity    Int
+  price       Float          // Snapshot of price at time of purchase
+}
+
+model Review {
+  id          String   @id @default(uuid())
+  user        User     @relation(fields: [userId], references: [id])
+  userId      String
+  product     Product  @relation(fields: [productId], references: [id])
+  productId   String
+  
+  rating      Int
+  comment     String?
+  createdAt   DateTime @default(now())
+}
